@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>🛒 音声買い物アプリ（iPhone対応版）</title>
+<style>
+body {
+  font-family: "Hiragino Sans", sans-serif;
+  margin: 20px;
+  background-color: #fafafa;
+  text-align: center;
+}
+h1 { font-size: 1.8em; }
+button {
+  padding: 20px 40px;
+  font-size: 1.2em;
+  margin: 10px;
+  border-radius: 12px;
+  border: none;
+  cursor: pointer;
+  transition: 0.2s;
+}
+#start { background-color: #4CAF50; color: white; }
+#start:hover { background-color: #45a049; }
+#delete { background-color: #ff9800; color: white; }
+#delete:hover { background-color: #f57c00; }
+#reset { background-color: #f44336; color: white; }
+#reset:hover { background-color: #d32f2f; }
+#message { margin-top: 20px; font-size: 1.2em; color: #333; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 20px;
+}
+th, td {
+  border: 1px solid #ccc;
+  padding: 12px;
+  text-align: center;
+  font-size: 1.1em;
+}
+th { background-color: #f0f0f0; }
+tfoot th { font-size: 1.2em; background-color: #e8f5e9; }
+tr.selected { background-color: #fff3cd; }
+input[type="text"] {
+  padding: 10px;
+  width: 80%;
+  font-size: 1.1em;
+  border-radius: 8px;
+  border: 1px solid #ccc;
+}
+</style>
+</head>
+<body>
+<h1>🛒 音声買い物アプリ</h1>
+<p>例：「りんご100円2個」「パン、120円、3個」など</p>
+
+<div id="control-area">
+  <button id="start">🎤 録音開始（最大10秒）</button>
+  <button id="delete">🗑️ 削除（選択した行）</button>
+  <button id="reset">🧹 リセット</button>
+</div>
+
+<!-- ✅ iPhone代替入力 -->
+<div id="manual-input" style="display:none; margin-top:15px;">
+  <input type="text" id="manualText" placeholder="例：みかん100円3個">
+  <button id="addText">➕ 追加</button>
+</div>
+
+<p id="message">準備完了</p>
+
+<table id="list">
+<thead>
+<tr><th>品名</th><th>単価</th><th>数量</th><th>金額</th></tr>
+</thead>
+<tbody></tbody>
+<tfoot>
+<tr><th colspan="3">合計</th><th id="grand">0円</th></tr>
+</tfoot>
+</table>
+
+<script>
+let items = [];
+let grandTotal = 0;
+let timer = null;
+let selectedIndex = null;
+let lastText = "";
+let gotResult = false;
+
+const messageEl = document.getElementById('message');
+const tbody = document.querySelector("#list tbody");
+const grandEl = document.getElementById("grand");
+const manualDiv = document.getElementById("manual-input");
+
+// ✅ iPhone Safari検出
+const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+
+// ✅ SpeechRecognitionの準備
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+// ✅ Safariの場合 → 手動入力モード
+if (!SpeechRecognition || isSafari) {
+  messageEl.innerText = "🎤 iPhone Safariでは音声認識が制限されているため、手入力モードを使用します。";
+  document.getElementById("start").style.display = "none";
+  manualDiv.style.display = "block";
+} else {
+  const recognition = new SpeechRecognition();
+  recognition.lang = 'ja-JP';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.maxAlternatives = 1;
+
+  recognition.onspeechend = () => {
+    messageEl.innerText = "⏹️ 話し終わり検出（認識中...）";
+    recognition.stop();
+  };
+
+  recognition.onend = () => {
+    clearTimeout(timer);
+    if (gotResult) { gotResult = false; return; }
+    if (lastText) { handleResult(lastText); lastText = ""; }
+    else messageEl.innerText = "⚠️ 認識結果が取得できませんでした（ブラウザ制限の可能性）";
+  };
+
+  recognition.onresult = (event) => {
+    let text = "";
+    for (let i = event.resultIndex; i < event.results.length; ++i) {
+      text += event.results[i][0].transcript;
+    }
+    lastText = text;
+    gotResult = true;
+    if (event.results[event.results.length - 1].isFinal) {
+      handleResult(text);
+      lastText = "";
+    } else {
+      messageEl.innerText = "🎧 聞き取り中... " + text;
+    }
+  };
+
+  recognition.onerror = (event) => {
+    messageEl.innerText = "⚠️ 音声認識エラー: " + event.error;
+  };
+
+  document.getElementById("start").onclick = () => {
+    messageEl.innerText = "🎙️ 音声認識中...（最大10秒）";
+    recognition.start();
+    lastText = "";
+    gotResult = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      recognition.stop();
+      messageEl.innerText = "⏹️ タイムアウト（10秒経過）";
+    }, 10000);
+  };
+}
+
+// ✅ 手入力モードでの追加
+document.getElementById("addText").onclick = () => {
+  const text = document.getElementById("manualText").value.trim();
+  if (!text) return;
+  handleResult(text);
+  document.getElementById("manualText").value = "";
+  messageEl.innerText = "📝 手入力を追加しました: " + text;
+};
+
+// ✅ 共通関数
+document.getElementById("delete").onclick = () => {
+  if (selectedIndex !== null) {
+    const removed = items.splice(selectedIndex, 1)[0];
+    updateTable();
+    messageEl.innerText = `🗑️ 「${removed.item}」を削除しました`;
+    selectedIndex = null;
+  } else {
+    messageEl.innerText = "⚠️ 削除する行を選択してください";
+  }
+};
+
+document.getElementById("reset").onclick = () => {
+  items = [];
+  grandTotal = 0;
+  selectedIndex = null;
+  updateTable();
+  messageEl.innerText = "🧹 リセットしました";
+};
+
+function handleResult(text) {
+  messageEl.innerText = "🗣️ 認識結果: " + text;
+  const parsed = parseText(text);
+  if (parsed.item !== "不明" && parsed.price && parsed.qty) {
+    items.push(parsed);
+    updateTable();
+  } else {
+    messageEl.innerText += " （解析に失敗しました）";
+  }
+}
+
+function parseText(text) {
+  const parts = text.replace(/\s+/g,' ').split(/[、,，\s]+/);
+  let item = "不明", price = null, qty = null, total = null;
+  parts.forEach(p => {
+    if (p.includes("円")) price = parseInt(p.replace(/\D/g,''));
+    else if (p.includes("個") || p.includes("コ")) qty = parseInt(p.replace(/\D/g,''));
+    else if (!/\d/.test(p)) item = p;
+  });
+  if (price && qty) total = price * qty;
+  return {item, price, qty, total};
+}
+
+function updateTable() {
+  tbody.innerHTML = "";
+  grandTotal = 0;
+  items.forEach((i, index) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${i.item}</td><td>${i.price}円</td><td>${i.qty}</td><td>${i.total}円</td>`;
+    tr.onclick = () => {
+      document.querySelectorAll("#list tbody tr").forEach(r => r.classList.remove("selected"));
+      tr.classList.add("selected");
+      selectedIndex = index;
+    };
+    tbody.appendChild(tr);
+    grandTotal += i.total;
+  });
+  grandEl.innerText = grandTotal + "円";
+}
+</script>
+</body>
+</html>
